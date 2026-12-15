@@ -16,7 +16,7 @@ $ redis-cli -p 6380 GET user:1
 
 ## Try it in your browser
 
-**Live demo:** _add your Render link here_ (free hosting: the first load can take up to a minute while the server wakes up)
+**Live demo:** https://strata-gt4z.onrender.com/
 
 The demo is a web terminal that runs real commands against Strata, next to a live view of the LSM tree: watch the memtable fill up, flush to L0 files, and get compacted into L1. It is a thin HTTP layer (`strata/web.py`) over the same command handler the Redis server uses, because browsers can't open raw TCP connections. The demo uses a 64 KiB memtable so flushes and compactions happen after a few thousand writes.
 

@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strata: LSM-tree database demo</title>
+<style>
+  :root {
+    --bg: #f4f1ea; --panel: #fffdf8; --ink: #1d1b16; --muted: #6b665b; --line: #ddd6c8;
+    --term: #15171a; --term-ink: #e6e1d6; --prompt: #e0a84f; --ok: #8cc28a; --err: #ef8a7a; --str: #9ec3e6;
+    --mem: #e0a84f; --l0: #6f9fd4; --l1: #6aa67a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 40px; }
+  header h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+  header h1 span { color: var(--muted); font-weight: 400; }
+  header p { margin: 6px 0 0; color: var(--muted); max-width: 760px; }
+  header a { color: inherit; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; margin-top: 22px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+  /* terminal */
+  .term { background: var(--term); color: var(--term-ink); border-radius: 10px; display: flex; flex-direction: column;
+          height: 560px; font: 13.5px/1.5 "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace; }
+  .term-bar { display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid #2a2d31; color: #8a8f96; font-size: 12px; align-items: center; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #3a3e44; }
+  .term-bar .label { margin-left: 8px; }
+  #out { flex: 1; overflow-y: auto; padding: 12px 14px; white-space: pre-wrap; word-break: break-word; }
+  #out .cmd { color: var(--term-ink); }
+  #out .cmd b { color: var(--prompt); font-weight: 500; }
+  #out .res { color: var(--ok); margin-bottom: 6px; }
+  #out .res.err { color: var(--err); }
+  #out .res.str { color: var(--str); }
+  #out .note { color: #8a8f96; margin-bottom: 6px; }
+  form { display: flex; border-top: 1px solid #2a2d31; }
+  form label { color: var(--prompt); padding: 11px 0 11px 14px; }
+  #cmd { flex: 1; background: transparent; border: 0; color: var(--term-ink); font: inherit; padding: 11px 10px; outline: none; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 11px;
+          font: 12.5px "JetBrains Mono", Menlo, Consolas, monospace; cursor: pointer; color: var(--ink); }
+  .chip:hover { border-color: var(--ink); }
+
+  /* LSM panel */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .panel h2 { margin: 0 0 2px; font-size: 16px; }
+  .panel .sub { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  .tier { border-top: 1px dashed var(--line); padding: 12px 0; }
+  .tier:first-of-type { border-top: 0; }
+  .tier-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13.5px; }
+  .tier-head b { font-weight: 600; }
+  .tier-head span { color: var(--muted); font-size: 12.5px; }
+  .bar { height: 12px; background: #efe9dd; border-radius: 6px; overflow: hidden; margin-top: 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--mem); transition: width .35s ease; }
+  .files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; min-height: 26px; }
+  .file { height: 26px; min-width: 38px; padding: 0 7px; border-radius: 5px; color: #fff; font-size: 11.5px;
+          display: flex; align-items: center; justify-content: center; font-family: "JetBrains Mono", Menlo, monospace; }
+  .file.l0 { background: var(--l0); }
+  .file.l1 { background: var(--l1); }
+  .file.slot { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+  .arrow { text-align: center; color: var(--muted); font-size: 12px; margin: 2px 0; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+  .stat { background: #f7f3ea; border-radius: 7px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; }
+  button.act { flex: 1; border: 0; border-radius: 7px; padding: 10px; font: 600 13.5px inherit; font-family: inherit;
+               cursor: pointer; background: var(--ink); color: #fff; }
+  button.act.alt { background: transparent; color: var(--ink); border: 1px solid var(--ink); }
+  button.act:disabled { opacity: .5; cursor: wait; }
+  .flash { animation: flash .8s ease; }
+  @keyframes flash { from { background: #fbe7c2; } to { background: #f7f3ea; } }
+  footer { margin-top: 26px; color: var(--muted); font-size: 13px; }
+  footer code { background: #ebe5d8; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Strata <span>— an LSM-tree database, built from scratch</span></h1>
+    <p>Type Redis commands on the left. On the right you can watch writes land in the in-memory table,
+       get flushed to sorted files on disk (L0), and get merged into L1 by background compaction:
+       the same design as LevelDB and RocksDB. Click <b>Write 2,000 keys</b> to see it happen.
+       <a href="https://github.com/C-Maruf/strata" target="_blank" rel="noopener">Source on GitHub</a>.</p>
+  </header>
+
+  <div class="grid">
+    <section>
+      <div class="term" id="term">
+        <div class="term-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="label">strata — redis protocol</span></div>
+        <div id="out"></div>
+        <form id="form" autocomplete="off">
+          <label for="cmd">strata&gt;</label>
+          <input id="cmd" spellcheck="false" placeholder="try: GET greeting" autofocus>
+        </form>
+      </div>
+      <div class="chips" id="chips"></div>
+    </section>
+
+    <aside class="panel">
+      <h2>Inside the LSM tree</h2>
+      <p class="sub">Updates live as you run commands.</p>
+
+      <div class="tier" id="t-mem">
+        <div class="tier-head"><b>Memtable</b><span id="mem-label">skip list in memory</span></div>
+        <div class="bar"><i id="mem-bar"></i></div>
+      </div>
+      <div class="arrow">↓ flush when full</div>
+      <div class="tier">
+        <div class="tier-head"><b>Level 0</b><span id="l0-label">sorted files, may overlap</span></div>
+        <div class="files" id="l0"></div>
+      </div>
+      <div class="arrow">↓ compaction (k-way merge)</div>
+      <div class="tier">
+        <div class="tier-head"><b>Level 1</b><span id="l1-label">sorted, non-overlapping</span></div>
+        <div class="files" id="l1"></div>
+      </div>
+
+      <div class="stats">
+        <div class="stat" id="s-flushes"><b>0</b><span>flushes</span></div>
+        <div class="stat" id="s-compactions"><b>0</b><span>compactions</span></div>
+        <div class="stat" id="s-bloom"><b>0</b><span>Bloom filter skips</span></div>
+        <div class="stat" id="s-puts"><b>0</b><span>writes</span></div>
+        <div class="stat" id="s-gets"><b>0</b><span>reads</span></div>
+        <div class="stat" id="s-disk"><b>0</b><span>on disk</span></div>
+      </div>
+
+      <div class="actions">
+        <button class="act" id="fill">Write 2,000 keys</button>
+        <button class="act alt" id="compact">Compact now</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer>
+    Supported: <code>SET</code> <code>GET</code> <code>MSET</code> <code>MGET</code> <code>DEL</code> <code>EXISTS</code>
+    <code>KEYS pattern</code> <code>RANGE start end [LIMIT n]</code> <code>DBSIZE</code> <code>INFO</code> <code>COMPACT</code> <code>PING</code>.
+    This is a shared public demo, so other visitors' keys may show up, and data resets when the server restarts.
+  </footer>
+</div>
+
+<script>
+const out = document.getElementById("out");
+const input = document.getElementById("cmd");
+const history = []; let hpos = 0;
+let last = {};
+
+const examples = ["SET city Toronto", "GET city", "GET nothing-here", "MSET a 1 b 2 c 3",
+                  "RANGE user:00000 user:00100 LIMIT 5", "KEYS user:0000*", "DBSIZE", "DEL city", "INFO"];
+const chips = document.getElementById("chips");
+for (const ex of examples) {
+  const c = document.createElement("button");
+  c.className = "chip"; c.textContent = ex;
+  c.onclick = () => run(ex);
+  chips.appendChild(c);
+}
+
+function print(cls, text) {
+  const d = document.createElement("div");
+  d.className = cls; d.textContent = text;
+  out.appendChild(d); out.scrollTop = out.scrollHeight;
+  return d;
+}
+function printCmd(cmd) {
+  const d = document.createElement("div");
+  d.className = "cmd";
+  const b = document.createElement("b"); b.textContent = "strata> ";
+  d.append(b, document.createTextNode(cmd));
+  out.appendChild(d);
+}
+function printResult(text) {
+  let cls = "res";
+  if (text.startsWith("(error)")) cls += " err";
+  else if (text.startsWith('"') || /^\s*1\) /.test(text)) cls += " str";
+  print(cls, text);
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify(body || {}) });
+  if (!r.ok) throw new Error("server returned " + r.status);
+  return r.json();
+}
+
+async function run(cmd) {
+  cmd = cmd.trim(); if (!cmd) return;
+  history.push(cmd); hpos = history.length;
+  printCmd(cmd);
+  input.value = "";
+  try {
+    const data = await post("/api/command", { command: cmd });
+    printResult(data.output);
+    render(data.info);
+  } catch (e) {
+    print("res err", "(error) could not reach the server: " + e.message +
+          " (it may be waking up; try again in a moment)");
+  }
+  input.focus();
+}
+
+document.getElementById("form").onsubmit = (e) => { e.preventDefault(); run(input.value); };
+input.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowUp" && hpos > 0) { hpos--; input.value = history[hpos]; e.preventDefault(); }
+  if (e.key === "ArrowDown") { hpos = Math.min(history.length, hpos + 1); input.value = history[hpos] || ""; e.preventDefault(); }
+});
+
+function fmtBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+function setStat(id, value, raw) {
+  const el = document.getElementById(id);
+  const b = el.querySelector("b");
+  if (b.textContent !== String(value)) {
+    b.textContent = value;
+    if (last[id] !== undefined && last[id] !== raw) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+  }
+  last[id] = raw;
+}
+function files(el, n, cls, slots) {
+  el.replaceChildren();
+  for (let i = 0; i < n; i++) {
+    const f = document.createElement("div"); f.className = "file " + cls; f.textContent = ".sst"; el.appendChild(f);
+  }
+  for (let i = n; i < slots; i++) {
+    const f = document.createElement("div"); f.className = "file slot"; f.textContent = "·"; el.appendChild(f);
+  }
+}
+function render(info) {
+  if (!info) return;
+  const pct = Math.min(100, 100 * info.memtable_bytes / info.memtable_limit);
+  document.getElementById("mem-bar").style.width = pct + "%";
+  document.getElementById("mem-label").textContent =
+    `${info.memtable_entries.toLocaleString()} keys · ${fmtBytes(info.memtable_bytes)} of ${fmtBytes(info.memtable_limit)}`;
+  files(document.getElementById("l0"), info.l0_files, "l0", info.l0_trigger);
+  document.getElementById("l0-label").textContent =
+    `${info.l0_files} of ${info.l0_trigger} files before compaction`;
+  files(document.getElementById("l1"), info.l1_files, "l1", 0);
+  document.getElementById("l1-label").textContent =
+    `${info.l1_files} file${info.l1_files === 1 ? "" : "s"}, sorted, non-overlapping`;
+  setStat("s-flushes", info.flushes, info.flushes);
+  setStat("s-compactions", info.compactions, info.compactions);
+  setStat("s-bloom", info.bloom_skips.toLocaleString(), info.bloom_skips);
+  setStat("s-puts", info.puts.toLocaleString(), info.puts);
+  setStat("s-gets", info.gets.toLocaleString(), info.gets);
+  setStat("s-disk", fmtBytes(info.disk_bytes), info.disk_bytes);
+}
+
+async function refresh() {
+  try { const r = await fetch("/api/info"); if (r.ok) render(await r.json()); } catch (_) {}
+}
+
+const fillBtn = document.getElementById("fill");
+fillBtn.onclick = async () => {
+  fillBtn.disabled = true;
+  printCmd("(write 2,000 random keys)");
+  try { const d = await post("/api/fill"); printResult(d.output); render(d.info); }
+  catch (e) { print("res err", "(error) " + e.message); }
+  fillBtn.disabled = false;
+};
+document.getElementById("compact").onclick = () => run("COMPACT");
+
+print("note", "Connected to Strata. A few keys are already stored: try GET greeting, or click a command below.");
+refresh();
+setInterval(refresh, 1500);  // background flushes and compactions finish after the reply
+</script>
+</body>
+</html>

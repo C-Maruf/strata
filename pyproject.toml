@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "strata-kv"
+version = "0.1.0"
+description = "An LSM-tree key-value store with a Redis-compatible server, written from scratch"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+strata-server = "strata.server:main"
+strata-web = "strata.web:main"
+
+[tool.setuptools]
+packages = ["strata"]
+
+[tool.setuptools.package-data]
+strata = ["demo.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
